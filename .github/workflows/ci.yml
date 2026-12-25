@@ -100,8 +100,10 @@ jobs:
       - name: Schema tests
         run: python -m pytest ../tests/test_backup_schema.py ../tests/test_wipe_schema.py
 
+      # CVE-2026-137940 is a crash in Pillow's ImageMath, which nothing here calls, and no release fixes it yet.
+      # Drop the ignore when a Pillow newer than 13.0.0 is out.
       - name: Dependency audit
-        run: pipx run pip-audit==2.10.1 --require-hashes -r requirements-lock.txt
+        run: pipx run pip-audit==2.10.1 --require-hashes -r requirements-lock.txt --ignore-vuln CVE-2026-137940
 
   ui:
     name: UI (React + Vite)

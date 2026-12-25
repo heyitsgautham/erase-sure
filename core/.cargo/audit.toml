@@ -7,4 +7,8 @@ ignore = [
     # Nothing in core loads or parses a PDF, so the parser is unreachable.
     # Drop this entry when printpdf moves to lopdf >= 0.42.
     "RUSTSEC-2026-0187",
+    # curve25519-dalek 4.1.3 returns wrong results from its AVX-512 backend.
+    # That backend only compiles on nightly Rust, and CI, the Dockerfile and the README all use stable.
+    # Drop this entry when ed25519-dalek moves to 3.
+    "RUSTSEC-2026-0620",
 ]
