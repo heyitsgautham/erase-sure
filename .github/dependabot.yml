@@ -1,4 +1,7 @@
 version: 2
+# Majors are held here and done by hand, because several packages have to move together
+# (Tauri crate, CLI and JS API, React and react-dom, TypeScript and typescript-eslint).
+# Dependabot security updates ignore these holds.
 updates:
   - package-ecosystem: cargo
     directory: /core
@@ -8,6 +11,14 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # Both changed their API in these versions, and sha2 has to move with ed25519-dalek.
+      - dependency-name: sha2
+        versions: [">=0.11"]
+      - dependency-name: jsonschema
+        versions: [">=0.18"]
 
   - package-ecosystem: cargo
     directory: /ui/src-tauri
@@ -17,11 +28,8 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
-    # The app is on Tauri 1, and the crate, build script, JS API and CLI must move to 2 together.
     ignore:
-      - dependency-name: tauri
-        update-types: ["version-update:semver-major"]
-      - dependency-name: tauri-build
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: pip
@@ -32,6 +40,9 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /ui
@@ -41,9 +52,8 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
-    # The app is on Tauri 1, and the crate, build script, JS API and CLI must move to 2 together.
     ignore:
-      - dependency-name: "@tauri-apps/*"
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
