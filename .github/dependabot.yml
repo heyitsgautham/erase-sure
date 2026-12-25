@@ -5,24 +5,46 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
 
   - package-ecosystem: cargo
     directory: /ui/src-tauri
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    # The app is on Tauri 1, and the crate, build script, JS API and CLI must move to 2 together.
+    ignore:
+      - dependency-name: tauri
+        update-types: ["version-update:semver-major"]
+      - dependency-name: tauri-build
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: pip
     directory: /portal
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /ui
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    # The app is on Tauri 1, and the crate, build script, JS API and CLI must move to 2 together.
+    ignore:
+      - dependency-name: "@tauri-apps/*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
