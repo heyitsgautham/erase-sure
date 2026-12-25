@@ -1,97 +1,36 @@
-# 🔒 SecureWipe — NIST-Compliant Data Sanitization Platform
+# SecureWipe
 
-<div align="center">
-
-**Transforming e-waste management through verifiable, tamper-proof data wiping**
-
-[![NIST SP 800-88](https://img.shields.io/badge/NIST-SP%20800--88%20Rev.1-blue)](https://csrc.nist.gov/publications/detail/sp/800-88/rev-1/final)
-[![Ed25519 Signatures](https://img.shields.io/badge/Signatures-Ed25519-green)](https://ed25519.cr.yp.to/)
-[![Rust](https://img.shields.io/badge/Core-Rust%201.82+-orange)](https://www.rust-lang.org/)
 [![CI](https://github.com/heyitsgautham/erase-sure/actions/workflows/ci.yml/badge.svg)](https://github.com/heyitsgautham/erase-sure/actions/workflows/ci.yml)
-[![Tauri](https://img.shields.io/badge/UI-Tauri%20%2B%20React-blueviolet)](https://tauri.app/)
-[![FastAPI](https://img.shields.io/badge/Portal-FastAPI-009688)](https://fastapi.tiangolo.com/)
-[![SIH 2024](https://img.shields.io/badge/SIH-Problem%2025070-red)](https://www.sih.gov.in/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![Rust 1.82+](https://img.shields.io/badge/Rust-1.82%2B-orange)](https://www.rust-lang.org/)
 
-[Features](#-features) • [Quick Start](#quick-start) • [Architecture](#architecture) • [CLI Reference](#cli-reference) • [API Docs](#verification-portal-api) • [Contributing](#contributing)
+SecureWipe erases Linux drives with NIST SP 800-88 Rev.1 methods and writes a signed certificate of what it did.
+Anyone holding the public key can check that certificate later, offline with the CLI or in the web portal.
 
-</div>
+It is for people who hand on or recycle old drives and need a record that each one was wiped.
+It started at Smart India Hackathon 2025, as an answer to problem statement 25070 from JNARDDC, Ministry of Mines.
 
----
+[Quick start](#quick-start) | [Architecture](#architecture) | [CLI reference](#cli-reference) | [Portal API](#verification-portal-api) | [Known limits](#known-limits) | [Contributing](#contributing)
 
-## 🎯 The Problem We Solve
+## What it does
 
-**India generates ~1.75M tonnes of e-waste annually**, with **₹50,000+ crore worth of IT assets hoarded** due to fear of data breaches during recycling.
+- **Finds drives.** Lists model, serial, size and bus, and marks each drive CRITICAL, HIGH or SAFE by what is mounted on it.
+- **Backs up first.** Encrypts chosen folders with AES-256-CTR, writes a SHA-256 manifest and re-reads a random sample.
+- **Plans before it wipes.** The default run prints the plan and touches nothing. See the [safety model](#safety-model).
+- **Wipes and samples.** Runs CLEAR or PURGE, then reads random sectors back.
+- **Signs the result.** Writes JSON and PDF certificates signed with Ed25519, and links a wipe to its backup certificate.
+- **Verifies.** The FastAPI portal checks a certificate's schema, signature, hash and backup link.
 
-| Challenge | SecureWipe Solution |
-|-----------|---------------------|
-| **Trust Crisis** | Cryptographically signed certificates with QR verification |
-| **Compliance Gaps** | NIST SP 800-88 Rev.1 aligned sanitization methods |
-| **Technical Complexity** | One-click UI with intelligent device discovery |
-| **Chain of Custody** | End-to-end audit trail from backup to wipe |
-| **Verification** | Offline CLI + web portal for certificate validation |
+There is a Tauri desktop app on top of the CLI for the same steps.
 
----
+## Known limits
 
-## ⚡ Features
-
-### 🛡️ NIST SP 800-88 Rev.1 Compliant Sanitization
-
-| Method | Description | Use Case |
-|--------|-------------|----------|
-| **PURGE** | Controller-level sanitize commands | NVMe/SSD with crypto erase |
-| **CLEAR** | Single overwrite + verification | HDD or unsupported controllers |
-| **DESTROY** | Physical destruction (documented) | End-of-life compliance |
-
-- **NVMe Sanitize** — Cryptographic/Block erase via `nvme-cli`
-- **ATA Secure Erase** — Controller-level wipe via `hdparm`
-- **HPA/DCO Clearing** — Remove hidden protected areas before wipe
-- **Verification Sampling** — Random sector reads with hex diff logging
-
-### 💾 Intelligent Encrypted Backup
-
-- **AES-256-CTR Encryption** — Military-grade protection for backup data
-- **SHA-256 Manifest** — Per-file integrity hashes
-- **Smart Path Detection** — Auto-detects Documents, Pictures, Desktop
-- **Post-Copy Verification** — Random sample integrity checks (configurable N)
-
-### 📜 Tamper-Proof Certificate System
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  🔐 SecureWipe Certificate                                      │
-├─────────────────────────────────────────────────────────────────┤
-│  cert_id: WPE_2024_001                                          │
-│  device:  Samsung SSD 980 PRO 1TB (NVMe)                        │
-│  policy:  PURGE (nvme_sanitize_crypto_erase)                    │
-│  status:  ✅ VERIFIED                                            │
-├─────────────────────────────────────────────────────────────────┤
-│  signature: Ed25519 (sih_root_v1)  │  ████████  QR Code         │
-│  hash:      SHA-256 ✓              │  ████████  for Portal      │
-│  chain:     BCK_2024_001 linked    │  ████████  Verification    │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-- **JSON Certificates** — Machine-readable, schema-validated audit records
-- **Styled PDF Reports** — Professional documents with logo, tables, QR codes
-- **Ed25519 Digital Signatures** — Cryptographic tamper detection
-- **Certificate Linking** — Chain wipe certificates to backup certificates
-
-### 🖥️ Cross-Platform Desktop UI
-
-- **Device Discovery Cards** — Model, capacity, bus type, risk badges
-- **Risk Classification** — CRITICAL (system) / HIGH (mounted) / SAFE (unmounted)
-- **Two-Step Confirmation** — Guard rails for destructive operations
-- **Real-Time Progress** — Live streaming of wipe steps and verification
-- **Certificate Viewer** — JSON/PDF export with QR preview
-
-### 🌐 Verification Portal
-
-- **Schema Validation** — JSON Schema Draft-07 compliance checking
-- **Signature Verification** — Ed25519 cryptographic proof validation
-- **Hash Recomputation** — Integrity verification of embedded data
-- **Chain Link Validation** — Verify backup-to-wipe certificate relationships
-- **REST API** — Programmatic access for integration
+- PURGE ends in one random overwrite pass on almost every drive today, not in the drive's own erase command.
+  `nvme sanitize` runs without a sanitize action, which nvme-cli rejects, and ATA secure erase is skipped for every `/dev/sd*` drive.
+  Read `method` and `fallback_reason` in the wipe output to see what ran.
+- An overwrite cannot reach the spare blocks an SSD keeps for itself, so do not rely on PURGE for an SSD that held sensitive data.
+- CI tests wipes against temp files only and never touches a real drive.
+- Wiping works on Linux only.
 
 ---
 
@@ -101,7 +40,7 @@ SecureWipe is a Linux disk sanitization tool with three parts in one repository.
 
 | Part | Folder | Language | What it does |
 |---|---|---|---|
-| Core engine and CLI | `core/` | Rust | Discovers drives, plans and runs NIST SP 800-88 CLEAR and PURGE wipes, makes encrypted backups, writes and signs JSON and PDF certificates |
+| Core engine and CLI | `core/` | Rust | Discovers drives, plans and runs CLEAR and PURGE wipes, makes encrypted backups, writes and signs JSON and PDF certificates |
 | Desktop UI | `ui/` | Tauri 1 + React 18 + TypeScript | Spawns the `securewipe` binary and streams its output into a guided workflow |
 | Verification portal | `portal/` | Python + FastAPI | Checks a certificate against its JSON schema and its Ed25519 signature |
 
@@ -144,6 +83,7 @@ The CLI plans by default and only writes to a device when every guard passes.
 3. A drive classified CRITICAL (one of its partitions is mounted at `/`) is blocked unless `--iso-mode` says you booted from the SecureWipe ISO.
 4. The operator types `WIPE <serial>` (or `CONFIRM WIPE` when the serial is unknown), or passes the same text in `SECUREWIPE_CONFIRM_TOKEN`.
 5. The engine unmounts the device's partitions, tries controller sanitize (`nvme sanitize`, `hdparm --security-erase`), falls back to a `dd` overwrite, then reads random sectors back to verify.
+   The [known limits](#known-limits) say when that fallback happens.
 
 Tests never reach a real device.
 Wipe tests run against temp files through a fake `CommandRunner`, CI refuses to run as root, and the Docker images run unprivileged with no block devices mapped in.
@@ -254,7 +194,7 @@ securewipe cert verify --file cert.json --pubkey keys/dev_public.pem
 securewipe cert validate --file cert.json
 ```
 
-`--policy` takes `CLEAR` (one zero pass) or `PURGE` (HPA/DCO reset, then controller sanitize or one random pass).
+`--policy` takes `CLEAR` (one zero pass) or `PURGE` (controller sanitize, or an HPA/DCO reset and one random pass).
 `--samples` sets how many sectors the planner reports for verification.
 
 ---
@@ -330,7 +270,7 @@ erase-sure/
 
 | Standard | What the code does |
 |---|---|
-| NIST SP 800-88 Rev.1 | CLEAR is one overwrite pass; PURGE resets HPA/DCO and uses controller sanitize or one random pass; both sample sectors afterwards |
+| NIST SP 800-88 Rev.1 | CLEAR is one overwrite pass; PURGE tries controller sanitize, then falls back to an HPA/DCO reset and one random pass; both sample sectors afterwards; see [known limits](#known-limits) |
 | Ed25519 (RFC 8032) | Certificate signatures, `ed25519-dalek` in the CLI and PyNaCl in the portal |
 | JSON Schema Draft-07 | `certs/schemas/backup_schema.json` and `wipe_schema.json` |
 | AES-256 (FIPS 197) | Backup encryption in CTR mode |
@@ -363,7 +303,7 @@ MIT, see [LICENSE](./LICENSE).
 
 This tool destroys data and the destruction cannot be undone.
 Back up first, test on spare drives, check the device path twice, and wipe system drives from bootable media.
-SecureWipe follows NIST SP 800-88 Rev.1, and you remain responsible for meeting your own regulatory requirements.
+SecureWipe is not certified against NIST SP 800-88 or any other standard, and you remain responsible for meeting your own regulatory requirements.
 
 ---
 
@@ -371,7 +311,7 @@ SecureWipe follows NIST SP 800-88 Rev.1, and you remain responsible for meeting 
 
 Done in the MVP:
 
-- [x] Linux NIST sanitization (PURGE and CLEAR)
+- [x] CLEAR and PURGE wipes on Linux
 - [x] AES-256-CTR encrypted backup
 - [x] JSON and PDF certificates with Ed25519 signatures
 - [x] FastAPI verification portal
@@ -379,14 +319,7 @@ Done in the MVP:
 
 Next:
 
+- [ ] Pass a sanitize action to `nvme sanitize`, and allow ATA secure erase on SATA drives
 - [ ] Windows support
 - [ ] Batch workflows
 - [ ] Certificate lookup by ID in the portal
-
----
-
-<div align="center">
-
-**SIH 2024 • Problem Statement 25070 • Ministry of Mines, JNARDDC**
-
-</div>
