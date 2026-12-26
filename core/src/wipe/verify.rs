@@ -37,9 +37,11 @@ impl NistAlignedWipe {
             let mut buffer = [0u8; 512];
             file.read_exact(&mut buffer)?;
 
-            // Check if sector appears to be wiped (mostly zeros or random-looking)
+            // Check if sector appears to be wiped (mostly zeros, erased flash or random-looking)
             let zero_count = buffer.iter().filter(|&&b| b == 0).count();
-            let is_likely_wiped = zero_count > 400 || self.appears_random(&buffer);
+            let is_erased_flash = buffer.iter().all(|&b| b == 0xFF);
+            let is_likely_wiped =
+                zero_count > 400 || is_erased_flash || self.appears_random(&buffer);
 
             if is_likely_wiped {
                 verified_count += 1;

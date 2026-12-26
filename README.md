@@ -25,11 +25,11 @@ There is a Tauri desktop app on top of the CLI for the same steps.
 
 ## Known limits
 
-- PURGE ends in one random overwrite pass on almost every drive today, not in the drive's own erase command.
-  `nvme sanitize` runs without a sanitize action, which nvme-cli rejects, and ATA secure erase is skipped for every `/dev/sd*` drive.
-  Read `method` and `fallback_reason` in the wipe output to see what ran.
-- An overwrite cannot reach the spare blocks an SSD keeps for itself, so do not rely on PURGE for an SSD that held sensitive data.
-- CI tests wipes against temp files only and never touches a real drive.
+- The drive's own erase commands are tested with the real nvme-cli and hdparm against [emulated drives](tests/emulated-drive/run.sh), not yet on a physical one.
+- PURGE falls back to one random overwrite when the drive has no usable erase command, sits behind USB, has several NVMe namespaces, or its ATA security is frozen by the firmware.
+  An overwrite cannot reach the spare blocks an SSD keeps for itself, so do not rely on it for an SSD that held sensitive data.
+  The plan says which method will run, and the wipe output says which one did.
+- A drive that reports success is trusted. SecureWipe samples sectors afterwards, but cannot see inside the drive.
 - Wiping works on Linux only.
 
 ---
@@ -82,11 +82,23 @@ The CLI plans by default and only writes to a device when every guard passes.
 2. With `--danger-allow-wipe`, the environment must also hold `SECUREWIPE_DANGER=1`.
 3. A drive classified CRITICAL (one of its partitions is mounted at `/`) is blocked unless `--iso-mode` says you booted from the SecureWipe ISO.
 4. The operator types `WIPE <serial>` (or `CONFIRM WIPE` when the serial is unknown), or passes the same text in `SECUREWIPE_CONFIRM_TOKEN`.
-5. The engine unmounts the device's partitions, tries controller sanitize (`nvme sanitize`, `hdparm --security-erase`), falls back to a `dd` overwrite, then reads random sectors back to verify.
-   The [known limits](#known-limits) say when that fallback happens.
+5. The engine unmounts the device's partitions and stops if anything still holds the drive.
+   PURGE then uses the strongest erase command the drive reports, in the order below, waits for it to finish, and reads random sectors back.
+   CLEAR always overwrites with zeros.
+6. If an erase was started and the drive does not say how it ended, the wipe stops with an error instead of overwriting.
+
+| Drive | PURGE commands, first supported one wins |
+|---|---|
+| NVMe | sanitize block erase, sanitize crypto erase |
+| SATA | sanitize block erase, sanitize crypto scramble, enhanced security erase |
+| Anything else, or none of these | HPA/DCO reset, then one random overwrite |
+
+The enhanced security erase sets a temporary ATA password, `securewipe`, which the drive drops when it finishes.
+If power fails halfway, unlock the drive with `hdparm --user-master u --security-disable securewipe /dev/sdX`.
 
 Tests never reach a real device.
-Wipe tests run against temp files through a fake `CommandRunner`, CI refuses to run as root, and the Docker images run unprivileged with no block devices mapped in.
+Wipe tests run against temp files through a fake `CommandRunner`, CI refuses to run as root, and the published Docker images run unprivileged with no block devices mapped in.
+The emulated drive test runs as root in its own container, which may only open loop devices.
 
 ---
 
@@ -226,6 +238,7 @@ A body that is not a JSON object gets a 400.
 | core | `cd core && cargo test` | unit tests in `src/<module>/tests.rs`, CLI tests in `tests/`; the PDF test needs `python3` with the portal packages |
 | core lint | `cargo fmt --check && cargo clippy --all-targets -- -D warnings` | |
 | core coverage | `cargo llvm-cov --all-targets --summary-only --fail-under-lines 70` | needs `cargo-llvm-cov` |
+| PURGE | `tests/emulated-drive/run.sh` | needs Docker; the container may only open loop devices |
 | portal | `cd portal && python -m pytest --cov` | fails under 80% coverage |
 | portal lint | `ruff check . && ruff format --check .` | config in `portal/pyproject.toml` |
 | certificate schemas | `cd portal && python -m pytest ../tests/test_backup_schema.py ../tests/test_wipe_schema.py` | valid, broken and tampered certificates against `certs/schemas/` |
@@ -319,7 +332,7 @@ Done in the MVP:
 
 Next:
 
-- [ ] Pass a sanitize action to `nvme sanitize`, and allow ATA secure erase on SATA drives
+- [ ] Try the drive erase commands on physical NVMe and SATA drives
 - [ ] Windows support
 - [ ] Batch workflows
 - [ ] Certificate lookup by ID in the portal

@@ -52,9 +52,8 @@ fn wipe_certificate_for_device(
 
     let method = wipe_result.method.clone();
     let action_mapping = match method.as_str() {
-        "controller_sanitize" => "Controller sanitize → PURGE/CLEAR",
         "overwrite" => "Overwrite pass → NIST level",
-        _ => "Method → NIST mapping",
+        _ => "Drive's own erase command → PURGE",
     };
 
     let policy = serde_json::json!({
@@ -63,9 +62,14 @@ fn wipe_certificate_for_device(
         "action_mapping": action_mapping
     });
 
-    // HPA/DCO section: cleared for PURGE (we call clear_hpa_dco)
+    // HPA/DCO section: only claim a reset that ran and that every command confirmed.
+    let resets: Vec<_> = wipe_result
+        .commands
+        .iter()
+        .filter(|c| c.command.starts_with("hdparm -N p") || c.command.contains("--dco-restore"))
+        .collect();
     let hpa_dco = serde_json::json!({
-        "cleared": matches!(wipe_result.policy, crate::wipe::WipePolicy::Purge)
+        "cleared": !resets.is_empty() && resets.iter().all(|c| c.exit_code == 0)
     });
 
     // Commands array

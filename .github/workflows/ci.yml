@@ -71,6 +71,22 @@ jobs:
       - name: Dependency audit
         run: cargo audit
 
+  purge:
+    name: PURGE on emulated drives (${{ matrix.base }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oldest and newest nvme-cli and hdparm people are likely to have.
+        base: ["ubuntu:22.04", "ubuntu:24.04", "debian:sid-slim"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wipe emulated NVMe, SATA and USB drives with the real tools
+        run: tests/emulated-drive/run.sh
+        env:
+          BASE: ${{ matrix.base }}
+
   portal:
     name: Portal (FastAPI)
     runs-on: ubuntu-24.04

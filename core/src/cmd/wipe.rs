@@ -48,9 +48,9 @@ pub struct WipeArgs {
     pub backup_cert_id: Option<String>,
 }
 
-pub fn handle_wipe(args: WipeArgs, logger: &Logger) -> Result<()> {
+pub fn handle_wipe(mut args: WipeArgs, logger: &Logger) -> Result<()> {
     use securewipe::device::{DeviceDiscovery, LinuxDeviceDiscovery, RiskLevel};
-    use securewipe::wipe::{plan_wipe, WipePolicy};
+    use securewipe::wipe::{plan_wipe, SystemCommandRunner, WipePolicy};
 
     logger.log_info("Starting wipe planning");
 
@@ -63,6 +63,14 @@ pub fn handle_wipe(args: WipeArgs, logger: &Logger) -> Result<()> {
         "samples": args.samples,
         "timestamp": chrono::Utc::now().to_rfc3339()
     }));
+
+    // Resolve links such as /dev/disk/by-id/..., which the CRITICAL check below matches by name.
+    if let Some(real) = std::fs::canonicalize(&args.device)
+        .ok()
+        .and_then(|p| p.to_str().map(String::from))
+    {
+        args.device = real;
+    }
 
     // Parse policy
     let policy = match args.policy.as_str() {
@@ -129,8 +137,7 @@ pub fn handle_wipe(args: WipeArgs, logger: &Logger) -> Result<()> {
         policy.clone(),
         is_critical,
         args.iso_mode,
-        None,
-        None,
+        &SystemCommandRunner,
     );
     plan.verification.samples = args.samples;
 
@@ -157,6 +164,9 @@ pub fn handle_wipe(args: WipeArgs, logger: &Logger) -> Result<()> {
         println!("• Policy: {:?}", plan.policy);
         println!("• Risk Level: {}", plan.risk);
         println!("• Main Method: {}", plan.main_method);
+        if let Some(ref why) = plan.fallback_reason {
+            println!("• Drive's own erase not used: {}", why);
+        }
         println!(
             "• HPA/DCO Clear: {}",
             if plan.hpa_dco_clear { "Yes" } else { "No" }
