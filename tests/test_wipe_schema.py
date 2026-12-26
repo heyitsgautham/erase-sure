@@ -140,6 +140,14 @@ def test_incomplete_certificate_is_rejected(schema):
         jsonschema.validate(instance=create_invalid_wipe_certificate(), schema=schema)
 
 
+def test_certificate_of_a_plan_is_rejected(schema):
+    """Up to v0.2.0 the CLI signed a PASS for a wipe it had only planned."""
+    cert = create_valid_wipe_certificate()
+    cert["commands"] = [{"cmd": "echo 'Wipe planned for /dev/sdb'", "exit": 0, "ms": 0}]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(cert, schema)
+
+
 def test_schema_examples_are_valid(schema):
     for example in schema.get("examples", []):
         jsonschema.validate(instance=example, schema=schema)

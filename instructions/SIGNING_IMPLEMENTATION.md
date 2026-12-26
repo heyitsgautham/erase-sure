@@ -29,7 +29,9 @@ securewipe backup --device /dev/sda --dest /backup --sign --sign-key-path keys/d
 
 ✅ **Wipe Command:**
 ```bash
-securewipe wipe --device /dev/sda --sign --sign-key-path keys/dev_private.pem
+# Only a finished wipe is certified, so --sign needs --danger-allow-wipe.
+sudo SECUREWIPE_DANGER=1 securewipe wipe --device /dev/sdb --danger-allow-wipe \
+  --sign --sign-key-path keys/dev_private.pem
 ```
 
 ✅ **Certificate Signing Command:**

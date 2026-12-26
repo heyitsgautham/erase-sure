@@ -181,10 +181,11 @@ mod validation_tests {
             .output()
             .unwrap();
 
-        assert!(output.status.success());
+        assert!(!output.status.success());
         let stdout = String::from_utf8(output.stdout).unwrap();
         let result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(result["signature_valid"], true);
+        assert_eq!(result["schema_valid"], false); // the fixture lacks required fields
         assert_eq!(result["file"], cert_file);
     }
 
@@ -208,7 +209,7 @@ mod validation_tests {
             .output()
             .unwrap();
 
-        assert!(output.status.success());
+        assert!(!output.status.success());
         let stdout = String::from_utf8(output.stdout).unwrap();
         let result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(result["signature_valid"], serde_json::Value::Null);
@@ -235,7 +236,7 @@ mod validation_tests {
             .output()
             .unwrap();
 
-        assert!(output.status.success());
+        assert!(!output.status.success());
         let stdout = String::from_utf8(output.stdout).unwrap();
         let result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(result["signature_valid"], false);
@@ -262,7 +263,7 @@ mod validation_tests {
             .output()
             .unwrap();
 
-        assert!(output.status.success());
+        assert!(!output.status.success());
         let stdout = String::from_utf8(output.stdout).unwrap();
         let result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(result["signature_valid"], false);

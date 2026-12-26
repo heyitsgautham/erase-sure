@@ -200,7 +200,7 @@ impl CertificateOperations for Ed25519CertificateManager {
 
         // Create comprehensive wipe summary
         let wipe_summary = serde_json::json!({
-            "policy": match wipe_result.policy {
+            "policy": match wipe_result.achieved_level() {
                 crate::wipe::WipePolicy::Clear => "CLEAR",
                 crate::wipe::WipePolicy::Purge => "PURGE"
             },

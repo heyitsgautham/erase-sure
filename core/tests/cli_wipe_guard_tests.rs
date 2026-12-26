@@ -38,6 +38,23 @@ fn plan_only_prints_a_plan_and_succeeds() {
 }
 
 #[test]
+fn a_plan_is_never_signed() {
+    let cwd = tempfile::TempDir::new().unwrap();
+    for sign in [&["--sign"][..], &["--sign-key-path", "key.pem"][..]] {
+        let output = securewipe(&cwd)
+            .env("HOME", cwd.path())
+            .args(["wipe", "--device", NOT_A_DEVICE])
+            .args(sign)
+            .output()
+            .unwrap();
+
+        assert!(!output.status.success());
+        assert!(stderr_of(&output).contains("only plans one"));
+        assert!(!cwd.path().join("SecureWipe").exists());
+    }
+}
+
+#[test]
 fn unknown_policy_is_rejected() {
     let cwd = tempfile::TempDir::new().unwrap();
     let output = securewipe(&cwd)
