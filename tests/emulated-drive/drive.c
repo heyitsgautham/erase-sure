@@ -49,8 +49,10 @@ static void note(const char *what) {
     fclose(f);
 }
 
+// EMU_LIES makes a drive that reports success and erases nothing.
 // 'R' stands for the random-looking data a crypto erase leaves.
 static void erase_media(int fd, char fill) {
+    if (env("EMU_LIES")) return;
     char path[64], buf[65536];
     snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
     int out = open(path, O_WRONLY), rnd = open("/dev/urandom", O_RDONLY);

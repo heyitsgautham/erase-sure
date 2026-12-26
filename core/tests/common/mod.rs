@@ -29,7 +29,7 @@ impl CommandRunner for ZeroFillRunner {
                 std::fs::write(target, vec![0u8; len])?;
                 (1, "No space left on device".to_string())
             }
-            "umount" | "hdparm" => (0, String::new()),
+            "umount" | "hdparm" | "blockdev" => (0, String::new()),
             _ => (1, String::new()),
         };
         Ok(CommandOutput { exit_code, output })

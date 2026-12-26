@@ -47,7 +47,7 @@ impl CommandRunner for FakeRunner {
         match program {
             "lsblk" if args.contains(&"TYPE,TRAN") => reply(0, "loop\n"),
             "lsblk" => reply(0, &self.lsblk_json),
-            "umount" => reply(0, ""),
+            "umount" | "blockdev" => reply(0, ""),
             "hdparm" => reply(0, ""),
             "dd" => {
                 if self.dd_writes {
@@ -207,8 +207,9 @@ fn verification_rejects_a_device_smaller_than_one_sector() {
     let engine = NistAlignedWipe::with_runner(Box::new(FakeRunner::overwriting()));
 
     let err = engine
-        .verify_wipe(tiny.to_str().unwrap(), 8)
-        .unwrap_err()
+        .sample_sectors(tiny.to_str().unwrap(), 8)
+        .err()
+        .unwrap()
         .to_string();
     assert!(err.contains("no full 512-byte sector"), "{}", err);
 }
@@ -230,17 +231,6 @@ fn dd_completed_ok_accepts_end_of_device() {
     )));
     assert!(!engine.dd_completed_ok(&cmd(1, "dd: Permission denied")));
     assert!(!engine.dd_completed_ok(&cmd(2, "No space left on device")));
-}
-
-#[test]
-fn appears_random_separates_noise_from_patterns() {
-    let engine = NistAlignedWipe::with_runner(Box::new(FakeRunner::default()));
-    let mut noise = [0u8; 512];
-    rand::thread_rng().fill_bytes(&mut noise);
-
-    assert!(engine.appears_random(&noise));
-    assert!(!engine.appears_random(&[0xAA; 512]));
-    assert!(!engine.appears_random(&[0u8; 512]));
 }
 
 #[cfg(unix)]

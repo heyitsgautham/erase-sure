@@ -77,6 +77,8 @@ purge 'SATA security erase fails' $s overwrite 'ata password set,ata password re
 purge 'SATA security frozen' $s overwrite '' "${SATA[@]}" EMU_ATA_SECURITY=1 EMU_FROZEN=1
 purge 'USB drive' $s overwrite '' EMU_LSBLK='disk usb' EMU_ATA_SANITIZE=0xb000
 purge 'partition' /dev/nvme0n1p1 overwrite '' EMU_LSBLK='part nvme' EMU_NAMESPACES=1 EMU_SANICAP=3
+purge 'NVMe lies about erasing' $n refused 'nvme sanitize block' "${NVME[@]}" EMU_SANICAP=3 EMU_LIES=1
+purge 'SATA lies about erasing' $s refused 'ata password set,ata security erase enhanced' "${SATA[@]}" EMU_ATA_SECURITY=1 EMU_LIES=1
 HOLD=1 purge 'drive still in use' $n refused '' "${NVME[@]}" EMU_SANICAP=3
 
 [ "$failures" = 0 ] || { echo "$failures failed"; exit 1; }

@@ -41,6 +41,18 @@ pub struct WipeResult {
     pub fallback_reason: Option<String>,
 }
 
+impl WipeResult {
+    /// The NIST SP 800-88 level the method reached, which can be lower than the one asked for.
+    /// A host overwrite cannot reach spare or remapped blocks, so it only counts as CLEAR.
+    pub fn achieved_level(&self) -> WipePolicy {
+        if self.method == "overwrite" {
+            WipePolicy::Clear
+        } else {
+            self.policy.clone()
+        }
+    }
+}
+
 pub trait WipeOperations {
     fn perform_wipe(
         &self,
@@ -99,6 +111,12 @@ impl WipeOperations for NistAlignedWipe {
         self.unmount_device(device, &mut commands)?;
         self.check_device_unused(device)?;
 
+        let verification_samples = match policy {
+            WipePolicy::Clear => 32,
+            WipePolicy::Purge => 128,
+        };
+        let samples = self.sample_sectors(device, verification_samples)?;
+
         // Step 2: Erase. An `Err` here leaves the drive in an unknown state, so it must not
         // fall through to an overwrite.
         let (method, fallback_reason) = match policy {
@@ -117,17 +135,16 @@ impl WipeOperations for NistAlignedWipe {
         };
         let method = method.to_string();
 
-        // Step 3: Verification sampling
-        let verification_samples = match policy {
-            WipePolicy::Clear => 32,
-            WipePolicy::Purge => 128,
-        };
-
-        let verification_passed = self.verify_wipe(device, verification_samples)?;
+        // Step 3: Read the samples again, from the drive and not from the kernel's cache.
+        let flush = self.probe("blockdev", &["--flushbufs", device], &mut commands)?;
+        if flush.exit_code != 0 {
+            return Err(format!("cannot drop cached sectors of {}", device).into());
+        }
+        let verification_passed = self.verify_wipe(device, &policy, &samples)?;
 
         info!(
             device,
-            verification_samples,
+            verification_samples = samples.len(),
             verification_passed,
             method = %method,
             "Wipe finished"
@@ -138,7 +155,7 @@ impl WipeOperations for NistAlignedWipe {
             policy,
             method,
             commands,
-            verification_samples,
+            verification_samples: samples.len(),
             verification_passed,
             fallback_reason,
         })
