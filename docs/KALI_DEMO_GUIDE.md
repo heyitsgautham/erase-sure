@@ -84,9 +84,10 @@ rm patient.txt
 foremost -t txt /dev/sdb  # Recovers patient data
 
 # SecureWipe
-securewipe wipe --device /dev/sdb --policy PURGE --sign
+sudo SECUREWIPE_DANGER=1 securewipe wipe --device /dev/sdb --policy PURGE \
+  --danger-allow-wipe --sign
 
-# Result: HIPAA-compliant certificate, no recoverable PHI
+# Result: a signed certificate, and foremost no longer finds the file
 ```
 
 ### **Financial (SOX/PCI Demo)**

@@ -127,7 +127,11 @@
             "type": "object",
             "properties": {
                 "cmd": {
-                    "type": "string"
+                    "type": "string",
+                    "$comment": "Up to v0.2.0, planning a wipe with --sign certified this echo as a PASS.",
+                    "not": {
+                        "pattern": "^echo 'Wipe planned for "
+                    }
                 },
                 "exit": {
                     "type": "integer"

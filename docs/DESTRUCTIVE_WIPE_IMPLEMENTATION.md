@@ -49,8 +49,8 @@ Successfully implemented the `securewipe wipe` CLI subcommand with full destruct
 ### 5. Verification ✅
 - **Random Sampling**: Verifies random sectors across the device
 - **Configurable Samples**: Default 128 samples, customizable via `--samples`
-- **Statistical Validation**: >95% of samples must pass for successful verification
-- **Randomness Detection**: Distinguishes between zeros and random data patterns
+- **Before and after**: Reads the same sectors before the wipe, and every one must have changed or be blank
+- **No randomness test**: Ordinary and encrypted data look random too, so that proves nothing
 
 ### 6. Certificate Generation ✅
 - **Real-time Logging**: All commands, exit codes, and execution times recorded

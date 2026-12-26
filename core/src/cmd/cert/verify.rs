@@ -3,11 +3,25 @@ use securewipe::logging::Logger;
 
 use super::{create_verify_response, parse_ed25519_public_key_pem};
 
+/// Verify a certificate, and exit non-zero unless both its schema and its signature are valid.
 pub(super) fn handle_cert_verify(
     cert_file_path: std::path::PathBuf,
     pubkey_path: std::path::PathBuf,
     logger: &Logger,
 ) -> Result<()> {
+    if verify(cert_file_path, pubkey_path, logger)? {
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!("Certificate failed verification"))
+    }
+}
+
+/// Print the verdict as JSON. `Ok(false)` means the certificate must not be trusted.
+fn verify(
+    cert_file_path: std::path::PathBuf,
+    pubkey_path: std::path::PathBuf,
+    logger: &Logger,
+) -> Result<bool> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
     use securewipe::schema::CertificateValidator;
@@ -105,7 +119,7 @@ pub(super) fn handle_cert_verify(
                 Some(format!("Schema validation error: {}", e)),
             );
             println!("{}", serde_json::to_string(&response)?);
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -137,7 +151,7 @@ pub(super) fn handle_cert_verify(
             } else {
                 println!("{}", serde_json::to_string(&response)?);
             }
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -162,7 +176,7 @@ pub(super) fn handle_cert_verify(
             } else {
                 println!("{}", serde_json::to_string(&response)?);
             }
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -184,7 +198,7 @@ pub(super) fn handle_cert_verify(
         } else {
             println!("{}", serde_json::to_string(&response)?);
         }
-        return Ok(());
+        return Ok(false);
     }
 
     let pubkey_id = match signature_obj.get("pubkey_id").and_then(|v| v.as_str()) {
@@ -207,7 +221,7 @@ pub(super) fn handle_cert_verify(
             } else {
                 println!("{}", serde_json::to_string(&response)?);
             }
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -232,7 +246,7 @@ pub(super) fn handle_cert_verify(
         } else {
             println!("{}", serde_json::to_string(&response)?);
         }
-        return Ok(());
+        return Ok(false);
     }
 
     let sig_b64 = match signature_obj.get("sig").and_then(|v| v.as_str()) {
@@ -255,7 +269,7 @@ pub(super) fn handle_cert_verify(
             } else {
                 println!("{}", serde_json::to_string(&response)?);
             }
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -288,7 +302,7 @@ pub(super) fn handle_cert_verify(
             } else {
                 println!("{}", serde_json::to_string(&response)?);
             }
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -312,7 +326,7 @@ pub(super) fn handle_cert_verify(
             } else {
                 println!("{}", serde_json::to_string(&response)?);
             }
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -420,7 +434,7 @@ pub(super) fn handle_cert_verify(
             } else {
                 println!("{}", serde_json::to_string(&response)?);
             }
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -459,5 +473,5 @@ pub(super) fn handle_cert_verify(
         println!("{}", serde_json::to_string(&response)?);
     }
 
-    Ok(())
+    Ok(is_valid && schema_valid)
 }

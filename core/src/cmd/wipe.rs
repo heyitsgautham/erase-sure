@@ -52,6 +52,14 @@ pub fn handle_wipe(mut args: WipeArgs, logger: &Logger) -> Result<()> {
     use securewipe::device::{DeviceDiscovery, LinuxDeviceDiscovery, RiskLevel};
     use securewipe::wipe::{plan_wipe, SystemCommandRunner, WipePolicy};
 
+    // A certificate says a wipe happened, so a run that only plans one must not sign any.
+    if (args.sign || args.sign_key_path.is_some()) && !args.danger_allow_wipe {
+        let error_msg = "--sign certifies a finished wipe, and this run only plans one. \
+                         Drop --sign to see the plan.";
+        logger.log_error(error_msg);
+        return Err(anyhow::anyhow!(error_msg));
+    }
+
     logger.log_info("Starting wipe planning");
 
     // Log CLI arguments
@@ -291,6 +299,7 @@ pub fn handle_wipe(mut args: WipeArgs, logger: &Logger) -> Result<()> {
 
         println!("Wipe operation completed!");
         println!("Method used: {}", wipe_result.method);
+        println!("NIST level reached: {:?}", wipe_result.achieved_level());
         println!("Commands executed: {}", wipe_result.commands.len());
         println!("Verification samples: {}", wipe_result.verification_samples);
         println!(
@@ -381,91 +390,6 @@ pub fn handle_wipe(mut args: WipeArgs, logger: &Logger) -> Result<()> {
 
         logger.log_info("Destructive wipe operation completed successfully");
         return Ok(());
-    }
-
-    // Planning-only path: generate a schema-compliant unsigned certificate from a stub result and sign it
-    if args.sign || args.sign_key_path.is_some() {
-        use securewipe::wipe::{WipeCommand, WipeResult};
-        use std::fs;
-
-        // Generate a stub wipe result for certificate creation
-        let stub_wipe_result = WipeResult {
-            device: args.device.clone(),
-            policy: match args.policy.as_str() {
-                "CLEAR" => securewipe::wipe::WipePolicy::Clear,
-                "PURGE" => securewipe::wipe::WipePolicy::Purge,
-                _ => securewipe::wipe::WipePolicy::Purge,
-            },
-            method: plan.main_method.clone(),
-            commands: vec![WipeCommand {
-                command: format!("echo 'Wipe planned for {}'", args.device),
-                exit_code: 0,
-                elapsed_ms: 0,
-                output: "Planning completed successfully".to_string(),
-            }],
-            verification_samples: args.samples,
-            verification_passed: true,
-            fallback_reason: plan.reason.clone(),
-        };
-
-        logger.log_info("Generating schema-compliant wipe certificate (planning mode)");
-        let mut cert_value = securewipe::cert::build_wipe_certificate_json(
-            &stub_wipe_result,
-            args.backup_cert_id.as_deref(),
-        )
-        .map_err(|e| anyhow::anyhow!("Failed to build wipe certificate JSON: {}", e))?;
-
-        // Save certificate directory
-        let home_dir =
-            dirs::home_dir().ok_or_else(|| anyhow::anyhow!("Cannot determine home directory"))?;
-        let cert_dir = home_dir.join("SecureWipe").join("certificates");
-        std::fs::create_dir_all(&cert_dir)?;
-        let cert_id = cert_value
-            .get("cert_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("wipe_cert")
-            .to_string();
-        let cert_file = cert_dir.join(format!("{}.json", cert_id));
-
-        // Handle signing
-        use securewipe::signer::{load_private_key, sign_certificate};
-
-        logger.log_info("Signing wipe certificate (planning mode)");
-        logger.log_json(&serde_json::json!({
-            "step": "wipe_certificate_signing",
-            "cert_id": cert_id,
-            "key_source": if args.sign_key_path.is_some() { "flag" } else { "env" },
-            "timestamp": chrono::Utc::now().to_rfc3339()
-        }));
-
-        let signing_key = load_private_key(args.sign_key_path.clone())
-            .map_err(|e| anyhow::anyhow!("Failed to load signing key: {}", e))?;
-
-        sign_certificate(&mut cert_value, &signing_key, args.force)
-            .map_err(|e| anyhow::anyhow!("Failed to sign wipe certificate: {}", e))?;
-
-        logger.log_json(&serde_json::json!({
-            "step": "wipe_certificate_signed",
-            "cert_id": cert_id,
-            "signed": true,
-            "timestamp": chrono::Utc::now().to_rfc3339()
-        }));
-
-        // Write certificate file atomically
-        let cert_json = serde_json::to_string_pretty(&cert_value)?;
-        let temp_file = cert_file.with_extension("tmp");
-        fs::write(&temp_file, &cert_json)?;
-        fs::rename(&temp_file, &cert_file)?;
-
-        logger.log_json(&serde_json::json!({
-            "step": "wipe_certificate_saved",
-            "cert_id": cert_id,
-            "cert_path": cert_file.display().to_string(),
-            "signed": true,
-            "timestamp": chrono::Utc::now().to_rfc3339()
-        }));
-
-        println!("Wipe certificate saved: {}", cert_file.display());
     }
 
     logger.log_info("Wipe planning completed");

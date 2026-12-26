@@ -83,4 +83,6 @@ fn backup_encrypts_files_and_writes_a_signed_certificate() {
         .unwrap();
     let result: Value = serde_json::from_slice(&verify.stdout).unwrap();
     assert_eq!(result["signature_valid"], true, "{result}");
+    assert_eq!(result["schema_valid"], true, "{result}");
+    assert!(verify.status.success());
 }

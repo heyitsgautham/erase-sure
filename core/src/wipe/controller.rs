@@ -202,14 +202,6 @@ impl NistAlignedWipe {
                 self.ata_security_erase(device, commands)?
             }
         };
-        if outcome.is_ok() {
-            // The drive changed its media behind the kernel, so drop cached sectors
-            // before verification reads them.
-            let flush = self.probe("blockdev", &["--flushbufs", device], commands)?;
-            if flush.exit_code != 0 {
-                return Err(format!("cannot drop cached sectors of {}", device).into());
-            }
-        }
         Ok(outcome.map(|()| erase))
     }
 

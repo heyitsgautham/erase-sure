@@ -45,14 +45,14 @@ fn wipe_certificate_for_device(
     });
 
     // Policy mapping
-    let nist_level = match wipe_result.policy {
+    let nist_level = match wipe_result.achieved_level() {
         crate::wipe::WipePolicy::Clear => "CLEAR",
         crate::wipe::WipePolicy::Purge => "PURGE",
     };
 
     let method = wipe_result.method.clone();
     let action_mapping = match method.as_str() {
-        "overwrite" => "Overwrite pass → NIST level",
+        "overwrite" => "Overwrite pass → CLEAR",
         _ => "Drive's own erase command → PURGE",
     };
 
@@ -124,8 +124,14 @@ fn wipe_certificate_for_device(
         "backup_cert_id": backup_cert_id.unwrap_or("UNLINKED")
     });
 
-    // Exceptions – none by default
-    let exceptions = serde_json::json!({"items": [], "text": "None"});
+    // Exceptions – a PURGE that could only overwrite, with the reason
+    let exceptions = match &wipe_result.fallback_reason {
+        Some(reason) => serde_json::json!({
+            "items": [reason],
+            "text": "PURGE was requested, but the drive's own erase was not used, so this wipe only reached CLEAR"
+        }),
+        None => serde_json::json!({"items": [], "text": "None"}),
+    };
 
     // Metadata – optional; keep minimal for now
     let metadata = serde_json::json!({});

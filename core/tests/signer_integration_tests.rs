@@ -86,10 +86,8 @@ fn test_sign_and_verify() {
         .output()
         .unwrap();
 
-    assert!(
-        verify_output.status.success(),
-        "Verify command should succeed"
-    );
+    // The signature holds, but this stub lacks required fields, so it is not trusted as a whole.
+    assert!(!verify_output.status.success());
 
     let stdout = String::from_utf8(verify_output.stdout).unwrap();
     let verify_result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
@@ -97,6 +95,7 @@ fn test_sign_and_verify() {
         verify_result["signature_valid"], true,
         "Signature should be valid"
     );
+    assert_eq!(verify_result["schema_valid"], false);
 }
 
 #[test]
@@ -162,7 +161,7 @@ fn test_tamper_detection() {
         .output()
         .unwrap();
 
-    assert!(verify_output.status.success());
+    assert!(!verify_output.status.success());
     let stdout = String::from_utf8(verify_output.stdout).unwrap();
     let verify_result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
@@ -196,7 +195,7 @@ fn test_tamper_detection() {
         .output()
         .unwrap();
 
-    assert!(verify_tampered_output.status.success());
+    assert!(!verify_tampered_output.status.success());
     let stdout_tampered = String::from_utf8(verify_tampered_output.stdout).unwrap();
     let verify_tampered_result: serde_json::Value = serde_json::from_str(&stdout_tampered).unwrap();
     assert_eq!(
@@ -247,7 +246,7 @@ fn test_missing_signature_detection() {
         .output()
         .unwrap();
 
-    assert!(verify_output.status.success());
+    assert!(!verify_output.status.success());
     let stdout = String::from_utf8(verify_output.stdout).unwrap();
     let verify_result: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(

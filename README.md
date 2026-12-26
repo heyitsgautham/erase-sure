@@ -17,7 +17,7 @@ It started at Smart India Hackathon 2025, as an answer to problem statement 2507
 - **Finds drives.** Lists model, serial, size and bus, and marks each drive CRITICAL, HIGH or SAFE by what is mounted on it.
 - **Backs up first.** Encrypts chosen folders with AES-256-CTR, writes a SHA-256 manifest and re-reads a random sample.
 - **Plans before it wipes.** The default run prints the plan and touches nothing. See the [safety model](#safety-model).
-- **Wipes and samples.** Runs CLEAR or PURGE, then reads random sectors back.
+- **Wipes and checks.** Reads random sectors before the wipe, runs CLEAR or PURGE, then proves those sectors are gone.
 - **Signs the result.** Writes JSON and PDF certificates signed with Ed25519, and links a wipe to its backup certificate.
 - **Verifies.** The FastAPI portal checks a certificate's schema, signature, hash and backup link.
 
@@ -28,8 +28,8 @@ There is a Tauri desktop app on top of the CLI for the same steps.
 - The drive's own erase commands are tested with the real nvme-cli and hdparm against [emulated drives](tests/emulated-drive/run.sh), not yet on a physical one.
 - PURGE falls back to one random overwrite when the drive has no usable erase command, sits behind USB, has several NVMe namespaces, or its ATA security is frozen by the firmware.
   An overwrite cannot reach the spare blocks an SSD keeps for itself, so do not rely on it for an SSD that held sensitive data.
-  The plan says which method will run, and the wipe output says which one did.
-- A drive that reports success is trusted. SecureWipe samples sectors afterwards, but cannot see inside the drive.
+  The plan says which method will run. The certificate names the one that did, and certifies an overwrite as CLEAR even when you asked for PURGE.
+- Verification checks up to 128 sectors that the host can read. It catches a drive that erased nothing, but it can miss a small leftover area and cannot see spare blocks.
 - Wiping works on Linux only.
 
 ---
@@ -83,7 +83,8 @@ The CLI plans by default and only writes to a device when every guard passes.
 3. A drive classified CRITICAL (one of its partitions is mounted at `/`) is blocked unless `--iso-mode` says you booted from the SecureWipe ISO.
 4. The operator types `WIPE <serial>` (or `CONFIRM WIPE` when the serial is unknown), or passes the same text in `SECUREWIPE_CONFIRM_TOKEN`.
 5. The engine unmounts the device's partitions and stops if anything still holds the drive.
-   PURGE then uses the strongest erase command the drive reports, in the order below, waits for it to finish, and reads random sectors back.
+   PURGE then uses the strongest erase command the drive reports, in the order below, waits for it to finish, and reads the sampled sectors again.
+   A single sample that kept its data fails the wipe, and no certificate is written.
    CLEAR always overwrites with zeros.
 6. If an erase was started and the drive does not say how it ended, the wipe stops with an error instead of overwriting.
 
@@ -182,6 +183,7 @@ Never commit a private key.
 
 ## CLI reference
 
+`cert verify` and `cert validate` exit non-zero for a certificate that should not be trusted.
 Every command prints its result as JSON on stdout and its logs as JSON lines on stderr, so `2>/dev/null` leaves output a script can parse.
 
 ```bash
@@ -191,7 +193,7 @@ securewipe discover --format human
 # Encrypted backup of chosen folders to a destination
 securewipe backup --device /dev/sdb --dest /media/usb --paths ~/Documents --paths ~/Pictures --sign
 
-# Plan a wipe (safe, prints the plan only)
+# Plan a wipe (safe, prints the plan only, and refuses --sign because there is no wipe to certify)
 securewipe wipe --device /dev/sdb --policy PURGE --format human
 
 # Destructive wipe, as root, after a typed confirmation
@@ -283,7 +285,7 @@ erase-sure/
 
 | Standard | What the code does |
 |---|---|
-| NIST SP 800-88 Rev.1 | CLEAR is one overwrite pass; PURGE tries controller sanitize, then falls back to an HPA/DCO reset and one random pass; both sample sectors afterwards; see [known limits](#known-limits) |
+| NIST SP 800-88 Rev.1 | CLEAR is one overwrite pass; PURGE tries controller sanitize, then falls back to an HPA/DCO reset and one random pass; both compare sampled sectors before and after; see [known limits](#known-limits) |
 | Ed25519 (RFC 8032) | Certificate signatures, `ed25519-dalek` in the CLI and PyNaCl in the portal |
 | JSON Schema Draft-07 | `certs/schemas/backup_schema.json` and `wipe_schema.json` |
 | AES-256 (FIPS 197) | Backup encryption in CTR mode |

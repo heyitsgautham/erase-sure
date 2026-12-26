@@ -57,7 +57,7 @@ fn certificate_records_policy_commands_and_linkage() {
 
     assert_eq!(cert["cert_type"], "wipe");
     assert!(cert["cert_id"].as_str().unwrap().starts_with("WPE_"));
-    assert_eq!(cert["policy"]["nist_level"], "PURGE");
+    assert_eq!(cert["policy"]["nist_level"], "CLEAR");
     assert_eq!(cert["hpa_dco"]["cleared"], false);
     assert_eq!(cert["commands"][0]["exit"], 1);
     assert_eq!(cert["commands"][0]["ms"], 1234);
@@ -65,6 +65,36 @@ fn certificate_records_policy_commands_and_linkage() {
     assert_eq!(cert["result"], "PASS");
     assert_eq!(cert["linkage"]["backup_cert_id"], "BCK_123");
     assert_eq!(cert["device"]["bus"], "NVMe");
+}
+
+#[test]
+fn only_the_drives_own_erase_is_certified_as_purge() {
+    let mut result = wipe_result(WipePolicy::Purge, true);
+    let fallback = wipe_certificate_for_device(&result, None, sample_device());
+    assert_eq!(fallback["policy"]["nist_level"], "CLEAR");
+    assert_eq!(
+        fallback["exceptions"]["items"][0],
+        "drive has no NVMe block or crypto sanitize"
+    );
+
+    result.method = "nvme_sanitize_block_erase".into();
+    result.fallback_reason = None;
+    let erased = wipe_certificate_for_device(&result, None, sample_device());
+    assert_eq!(erased["policy"]["nist_level"], "PURGE");
+    assert_eq!(erased["exceptions"]["text"], "None");
+}
+
+#[test]
+fn certificates_of_a_plan_are_rejected() {
+    // Up to v0.2.0, `wipe --sign` without the danger flag signed a PASS for a wipe that never ran.
+    let mut result = wipe_result(WipePolicy::Purge, true);
+    result.commands[0].command = "echo 'Wipe planned for /dev/sdz'".into();
+    let mut cert = wipe_certificate_for_device(&result, None, sample_device());
+    let key = SigningKey::generate(&mut rand::rngs::OsRng);
+    sign_certificate(&mut cert, &key, false).unwrap();
+
+    let validator = CertificateValidator::new().unwrap();
+    assert!(!validator.validate_certificate(&cert).unwrap().valid);
 }
 
 #[test]
