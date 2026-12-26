@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+mod controller;
 mod plan;
 mod runner;
 mod verify;
@@ -33,7 +34,7 @@ pub struct WipeCommand {
 pub struct WipeResult {
     pub device: String,
     pub policy: WipePolicy,
-    pub method: String, // "controller_sanitize", "overwrite", etc.
+    pub method: String, // "nvme_sanitize_block_erase", "overwrite", etc.
     pub commands: Vec<WipeCommand>,
     pub verification_samples: usize,
     pub verification_passed: bool,
@@ -51,10 +52,12 @@ pub trait WipeOperations {
 
 /// NIST SP 800-88 aligned wipe engine.
 ///
-/// It tries a controller sanitize first and falls back to an overwrite pass,
-/// then samples random sectors to verify the result.
+/// CLEAR overwrites with zeros. PURGE uses the drive's own erase command and
+/// falls back to a random overwrite. Both then sample random sectors.
 pub struct NistAlignedWipe {
     runner: Box<dyn CommandRunner>,
+    /// Pause between status checks of a sanitize running on the drive.
+    poll_interval: Duration,
 }
 
 impl Default for NistAlignedWipe {
@@ -71,7 +74,10 @@ impl NistAlignedWipe {
 
     /// Engine that sends every external command through `runner`.
     pub fn with_runner(runner: Box<dyn CommandRunner>) -> Self {
-        Self { runner }
+        Self {
+            runner,
+            poll_interval: Duration::from_secs(5),
+        }
     }
 }
 
@@ -83,8 +89,6 @@ impl WipeOperations for NistAlignedWipe {
         _is_critical: bool,
     ) -> Result<WipeResult, Box<dyn std::error::Error>> {
         let mut commands = Vec::new();
-        let method;
-        let mut fallback_reason = None;
 
         info!(device, ?policy, "Starting NIST-aligned wipe");
 
@@ -93,27 +97,25 @@ impl WipeOperations for NistAlignedWipe {
 
         // Step 1: Unmount all partitions on the device before wiping
         self.unmount_device(device, &mut commands)?;
+        self.check_device_unused(device)?;
 
-        // Step 2: Try controller sanitize first, fallback to overwrite methods
-        match self.try_controller_sanitize(device, &policy, &mut commands) {
-            Ok(true) => {
-                method = "controller_sanitize".to_string();
-                info!(device, "Controller sanitize successful");
+        // Step 2: Erase. An `Err` here leaves the drive in an unknown state, so it must not
+        // fall through to an overwrite.
+        let (method, fallback_reason) = match policy {
+            WipePolicy::Clear => {
+                self.perform_clear_wipe(device, &mut commands)?;
+                ("overwrite", None)
             }
-            Ok(false) | Err(_) => {
-                fallback_reason = Some("Controller sanitize not available or failed".to_string());
-                method = "overwrite".to_string();
-
-                match policy {
-                    WipePolicy::Clear => {
-                        self.perform_clear_wipe(device, &mut commands)?;
-                    }
-                    WipePolicy::Purge => {
-                        self.perform_purge_wipe(device, &mut commands)?;
-                    }
+            WipePolicy::Purge => match self.controller_erase(device, &mut commands)? {
+                Ok(erase) => (erase.method(), None),
+                Err(reason) => {
+                    warn!(device, %reason, "No controller erase, overwriting instead");
+                    self.perform_purge_wipe(device, &mut commands)?;
+                    ("overwrite", Some(reason))
                 }
-            }
-        }
+            },
+        };
+        let method = method.to_string();
 
         // Step 3: Verification sampling
         let verification_samples = match policy {
@@ -236,67 +238,20 @@ impl NistAlignedWipe {
         }
     }
 
-    fn try_controller_sanitize(
-        &self,
-        device: &str,
-        policy: &WipePolicy,
-        commands: &mut Vec<WipeCommand>,
-    ) -> Result<bool, Box<dyn std::error::Error>> {
-        // Skip controller sanitize for USB devices as they often don't support it
-        if device.contains("sd") && !device.contains("nvme") {
-            info!(device, "Skipping controller sanitize for USB device");
-            return Ok(false);
+    /// Refuse a device that a mount, swap, LVM, RAID or dm-crypt still holds.
+    fn check_device_unused(&self, device: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // O_EXCL on a block device fails with EBUSY while anything claims it.
+            options.custom_flags(0o200);
         }
-
-        // Try NVMe sanitize first
-        if device.contains("nvme") {
-            if let Ok(nvme_result) = self.long_running("nvme", &["sanitize", device], commands) {
-                if nvme_result.exit_code == 0 {
-                    return Ok(true);
-                }
-            }
-        }
-
-        // Try SATA secure erase
-        let method = match policy {
-            WipePolicy::Clear => "secure-erase",
-            WipePolicy::Purge => "secure-erase-enhanced",
-        };
-
-        match self.probe("hdparm", &["-I", device], commands) {
-            Ok(identify_result) => {
-                if identify_result.output.contains("Security")
-                    && identify_result.output.contains("erase")
-                {
-                    // Set security password (required for secure erase)
-                    if let Err(e) = self.long_running(
-                        "hdparm",
-                        &["--user-master", "u", "--security-set-pass", "p", device],
-                        commands,
-                    ) {
-                        warn!(device, error = %e, "Failed to set ATA security password");
-                        return Ok(false);
-                    }
-
-                    // Perform secure erase. This can run for hours, so it gets no timeout.
-                    let erase_flag = format!("--security-{}", method);
-                    if let Ok(erase_result) = self.long_running(
-                        "hdparm",
-                        &["--user-master", "u", &erase_flag, "p", device],
-                        commands,
-                    ) {
-                        if erase_result.exit_code == 0 {
-                            return Ok(true);
-                        }
-                    }
-                }
-            }
-            Err(e) => {
-                warn!(device, error = %e, "hdparm identify failed, likely unsupported on this device");
-            }
-        }
-
-        Ok(false) // No controller sanitize available
+        options
+            .open(device)
+            .map(|_| ())
+            .map_err(|e| format!("Device {} is still in use: {}", device, e).into())
     }
 
     fn perform_clear_wipe(

@@ -10,8 +10,6 @@ use std::sync::{Arc, Mutex};
 struct FakeRunner {
     calls: Arc<Mutex<Vec<String>>>,
     lsblk_json: String,
-    hdparm_identify: String,
-    nvme_sanitize_exit: i32,
     dd_exit: i32,
     dd_output: String,
     dd_writes: bool,
@@ -21,7 +19,6 @@ impl FakeRunner {
     fn overwriting() -> Self {
         Self {
             lsblk_json: r#"{"blockdevices":[{"name":"loop0","mountpoint":null}]}"#.into(),
-            nvme_sanitize_exit: 1,
             dd_exit: 1,
             dd_output: "dd: error writing: No space left on device".into(),
             dd_writes: true,
@@ -48,10 +45,9 @@ impl CommandRunner for FakeRunner {
             })
         };
         match program {
+            "lsblk" if args.contains(&"TYPE,TRAN") => reply(0, "loop\n"),
             "lsblk" => reply(0, &self.lsblk_json),
             "umount" => reply(0, ""),
-            "nvme" => reply(self.nvme_sanitize_exit, ""),
-            "hdparm" if args.first() == Some(&"-I") => reply(0, &self.hdparm_identify),
             "hdparm" => reply(0, ""),
             "dd" => {
                 if self.dd_writes {
@@ -105,7 +101,7 @@ fn clear_overwrites_with_zeros_and_verifies() {
     assert_eq!(result.method, "overwrite");
     assert_eq!(result.verification_samples, 32);
     assert!(result.verification_passed);
-    assert!(result.fallback_reason.is_some());
+    assert!(result.fallback_reason.is_none());
     assert!(std::fs::read(&image).unwrap().iter().all(|&b| b == 0));
     let dd = format!(
         "dd if=/dev/zero of={} bs=1M conv=fdatasync status=progress",
@@ -124,6 +120,7 @@ fn purge_clears_hpa_dco_then_writes_random_data() {
     assert_eq!(result.method, "overwrite");
     assert_eq!(result.verification_samples, 128);
     assert!(result.verification_passed);
+    assert_eq!(result.fallback_reason.as_deref(), Some("not a whole disk"));
     let hpa = calls
         .iter()
         .position(|c| c.starts_with("hdparm -N"))
@@ -183,23 +180,6 @@ fn mounted_partitions_are_unmounted_before_writing() {
     let umount_b = calls.iter().position(|c| c == "umount /mnt/b").unwrap();
     assert!(umount_a < first_dd && umount_b < first_dd);
     assert_eq!(calls.iter().filter(|c| c.starts_with("umount")).count(), 2);
-}
-
-#[test]
-fn nvme_sanitize_success_skips_overwrite() {
-    let (_dir, image) = image_with_data("nvme0n1.img");
-    let runner = FakeRunner {
-        nvme_sanitize_exit: 0,
-        dd_writes: false,
-        ..FakeRunner::overwriting()
-    };
-    let (result, calls) = run_wipe(runner, &image, WipePolicy::Purge);
-    let result = result.unwrap();
-
-    assert_eq!(result.method, "controller_sanitize");
-    assert!(result.fallback_reason.is_none());
-    assert!(calls.contains(&format!("nvme sanitize {}", image)));
-    assert!(!calls.iter().any(|c| c.starts_with("dd ")));
 }
 
 #[test]
@@ -326,11 +306,11 @@ fn test_wipe_result_serialization() {
     let result = WipeResult {
         device: "/dev/sda".to_string(),
         policy: WipePolicy::Purge,
-        method: "controller_sanitize".to_string(),
+        method: "nvme_sanitize_block_erase".to_string(),
         commands: vec![],
         verification_samples: 5,
         verification_passed: true,
-        fallback_reason: Some("Controller sanitize not supported".to_string()),
+        fallback_reason: Some("not a whole disk".to_string()),
     };
 
     let json = serde_json::to_string(&result).unwrap();
@@ -339,99 +319,44 @@ fn test_wipe_result_serialization() {
     assert!(deserialized.fallback_reason.is_some());
 }
 
-// plan_wipe tests always pass mock probe output so they never run hdparm or nvme.
-
-#[test]
-fn test_plan_wipe_safe_disk() {
-    let plan = plan_wipe(
-        "/dev/sda",
-        Some(WipePolicy::Purge),
-        false,
-        false,
-        Some("sanitize Security HPA DCO"),
-        Some(""),
-    );
-    assert_eq!(plan.device, "/dev/sda");
-    assert_eq!(plan.risk, "SAFE");
-    assert_eq!(plan.policy, WipePolicy::Purge);
-    assert_eq!(plan.main_method, "controller_sanitize");
-    assert!(plan.hpa_dco_clear);
-    assert!(!plan.blocked);
-    assert_eq!(plan.verification.strategy, "random_sectors");
-    assert_eq!(plan.verification.samples, 128);
-}
-
 #[test]
 fn test_plan_wipe_critical_blocked() {
-    let plan = plan_wipe(
-        "/dev/sda",
-        Some(WipePolicy::Clear),
-        true,
-        false,
-        Some(""),
-        Some(""),
-    );
-    assert!(plan.blocked);
-    assert_eq!(plan.risk, "CRITICAL");
-    assert!(plan.reason.unwrap().contains("CRITICAL disk wipe blocked"));
+    let plan = |iso_mode| {
+        plan_wipe(
+            "/dev/sda",
+            Some(WipePolicy::Clear),
+            true,
+            iso_mode,
+            &FakeRunner::default(),
+        )
+    };
+
+    let blocked = plan(false);
+    assert!(blocked.blocked);
+    assert_eq!(blocked.risk, "CRITICAL");
+    assert!(blocked
+        .reason
+        .unwrap()
+        .contains("CRITICAL disk wipe blocked"));
+
+    let iso = plan(true);
+    assert!(!iso.blocked);
+    assert_eq!(iso.risk, "CRITICAL");
+    assert!(iso.reason.is_none());
 }
 
 #[test]
-fn test_plan_wipe_critical_iso_mode_allowed() {
-    let plan = plan_wipe(
-        "/dev/sda",
-        Some(WipePolicy::Clear),
-        true,
-        true,
-        Some(""),
-        Some(""),
-    );
-    assert!(!plan.blocked);
-    assert_eq!(plan.risk, "CRITICAL");
-    assert!(plan.reason.is_none());
-}
+fn plan_defaults_to_purge_and_says_why_it_overwrites() {
+    let plan = plan_wipe("/dev/loop0", None, false, false, &FakeRunner::default());
 
-#[test]
-fn test_plan_wipe_nvme_sanitize() {
-    let plan = plan_wipe(
-        "/dev/nvme0n1",
-        None, // default to PURGE
-        false,
-        false,
-        Some(""),
-        Some("sanitize capabilities"),
-    );
-    assert_eq!(plan.main_method, "controller_sanitize");
+    assert_eq!(plan.risk, "SAFE");
     assert_eq!(plan.policy, WipePolicy::Purge);
-}
-
-#[test]
-fn test_plan_wipe_fallback_overwrite() {
-    let plan = plan_wipe(
-        "/dev/sdb",
-        Some(WipePolicy::Clear),
-        false,
-        false,
-        Some("basic drive info"),
-        Some(""),
-    );
     assert_eq!(plan.main_method, "overwrite");
-    assert!(!plan.hpa_dco_clear);
-}
+    assert_eq!(plan.fallback_reason.as_deref(), Some("not a whole disk"));
+    assert_eq!(plan.verification.strategy, "random_sectors");
+    assert_eq!(plan.verification.samples, 128);
 
-#[test]
-fn test_plan_serialization() {
-    let plan = plan_wipe(
-        "/dev/sda",
-        Some(WipePolicy::Purge),
-        false,
-        false,
-        Some("Security sanitize HPA DCO"),
-        Some(""),
-    );
     let json = serde_json::to_string(&plan).unwrap();
-    let deserialized: WipePlan = serde_json::from_str(&json).unwrap();
-    assert_eq!(deserialized.device, "/dev/sda");
-    assert_eq!(deserialized.main_method, "controller_sanitize");
-    assert!(deserialized.hpa_dco_clear);
+    let back: WipePlan = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.main_method, "overwrite");
 }

@@ -1,8 +1,7 @@
 //! Dry-run planning: what a wipe would do to a device, without touching it.
 
-use super::WipePolicy;
+use super::{controller, CommandRunner, WipePolicy, PROBE_TIMEOUT};
 use serde::{Deserialize, Serialize};
-use std::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WipePlan {
@@ -11,6 +10,9 @@ pub struct WipePlan {
     pub policy: WipePolicy,
     pub hpa_dco_clear: bool,
     pub main_method: String,
+    /// Why a PURGE would overwrite instead of using the drive's own erase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<String>,
     pub verification: VerificationPlan,
     pub blocked: bool,
     pub reason: Option<String>,
@@ -22,18 +24,17 @@ pub struct VerificationPlan {
     pub samples: usize,
 }
 
-/// Plan a wipe operation without performing destructive actions
+/// Plan a wipe operation without performing destructive actions.
+///
+/// `runner` only gets read-only probes.
 pub fn plan_wipe(
     device: &str,
     policy: Option<WipePolicy>,
     is_critical: bool,
     iso_mode: bool,
-    mock_hdparm: Option<&str>,
-    mock_nvme: Option<&str>,
+    runner: &dyn CommandRunner,
 ) -> WipePlan {
     let policy = policy.unwrap_or(WipePolicy::Purge);
-    let mut hpa_dco_clear = false;
-    let mut main_method = "overwrite".to_string();
     let risk = if is_critical {
         "CRITICAL".to_string()
     } else {
@@ -49,44 +50,21 @@ pub fn plan_wipe(
             Some("CRITICAL disk wipe blocked unless running from bootable ISO mode".to_string());
     }
 
-    // Probe controller capabilities (non-fatal)
-    let hdparm_output = if let Some(mock) = mock_hdparm {
-        Some(mock.to_string())
-    } else {
-        Command::new("hdparm")
-            .arg("-I")
-            .arg(device)
-            .output()
-            .ok()
-            .map(|output| String::from_utf8_lossy(&output.stdout).to_string())
+    let probe = |program: &str, args: &[&str]| {
+        let result = runner.run(program, args, Some(PROBE_TIMEOUT)).ok()?;
+        (result.exit_code == 0).then_some(result.output)
     };
-
-    let nvme_output = if let Some(mock) = mock_nvme {
-        Some(mock.to_string())
-    } else {
-        Command::new("nvme")
-            .arg("id-ctrl")
-            .arg(device)
-            .output()
-            .ok()
-            .map(|output| String::from_utf8_lossy(&output.stdout).to_string())
+    let (main_method, fallback_reason) = match policy {
+        WipePolicy::Clear => ("overwrite", None),
+        WipePolicy::Purge => match controller::detect(device, probe) {
+            Ok(erase) => (erase.method(), None),
+            Err(why) => ("overwrite", Some(why)),
+        },
     };
-
-    // Determine method based on controller capabilities
-    if let Some(ref hdparm) = hdparm_output {
-        if hdparm.contains("sanitize") || hdparm.contains("Security") {
-            main_method = "controller_sanitize".to_string();
-        }
-        if hdparm.contains("HPA") || hdparm.contains("DCO") {
-            hpa_dco_clear = true;
-        }
-    }
-
-    if let Some(ref nvme) = nvme_output {
-        if nvme.contains("sanitize") {
-            main_method = "controller_sanitize".to_string();
-        }
-    }
+    // Only the overwrite path resets HPA/DCO.
+    let hpa_dco_clear = fallback_reason.is_some()
+        && probe("hdparm", &["-I", device])
+            .is_some_and(|id| id.contains("HPA") || id.contains("DCO"));
 
     let verification = VerificationPlan {
         strategy: "random_sectors".to_string(),
@@ -98,7 +76,8 @@ pub fn plan_wipe(
         risk,
         policy,
         hpa_dco_clear,
-        main_method,
+        main_method: main_method.to_string(),
+        fallback_reason,
         verification,
         blocked,
         reason,

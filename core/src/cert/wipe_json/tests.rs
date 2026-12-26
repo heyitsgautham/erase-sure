@@ -18,7 +18,7 @@ fn wipe_result(policy: WipePolicy, passed: bool) -> WipeResult {
         }],
         verification_samples: 32,
         verification_passed: passed,
-        fallback_reason: Some("Controller sanitize not available or failed".into()),
+        fallback_reason: Some("drive has no NVMe block or crypto sanitize".into()),
     }
 }
 
@@ -58,13 +58,33 @@ fn certificate_records_policy_commands_and_linkage() {
     assert_eq!(cert["cert_type"], "wipe");
     assert!(cert["cert_id"].as_str().unwrap().starts_with("WPE_"));
     assert_eq!(cert["policy"]["nist_level"], "PURGE");
-    assert_eq!(cert["hpa_dco"]["cleared"], true);
+    assert_eq!(cert["hpa_dco"]["cleared"], false);
     assert_eq!(cert["commands"][0]["exit"], 1);
     assert_eq!(cert["commands"][0]["ms"], 1234);
     assert_eq!(cert["verify"]["samples"], 32);
     assert_eq!(cert["result"], "PASS");
     assert_eq!(cert["linkage"]["backup_cert_id"], "BCK_123");
     assert_eq!(cert["device"]["bus"], "NVMe");
+}
+
+#[test]
+fn hpa_dco_counts_as_cleared_only_when_every_reset_succeeded() {
+    let cleared = |exits: &[i32]| {
+        let mut result = wipe_result(WipePolicy::Purge, true);
+        result
+            .commands
+            .extend(exits.iter().map(|&exit_code| WipeCommand {
+                command: "hdparm -N p1000 /dev/sdz".into(),
+                exit_code,
+                elapsed_ms: 1,
+                output: String::new(),
+            }));
+        wipe_certificate_for_device(&result, None, sample_device())["hpa_dco"]["cleared"].clone()
+    };
+
+    assert_eq!(cleared(&[]), false);
+    assert_eq!(cleared(&[0]), true);
+    assert_eq!(cleared(&[0, 5]), false);
 }
 
 #[test]

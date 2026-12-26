@@ -1,0 +1,6 @@
+#!/bin/sh
+# lsblk reads sysfs, where the test device is only a loop device, so answer as the drive.
+case "$*" in
+*TYPE,TRAN\ *) echo "$EMU_LSBLK" ;;
+*) echo '{"blockdevices":[]}' ;;
+esac

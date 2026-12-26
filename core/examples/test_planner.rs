@@ -1,38 +1,22 @@
-use securewipe::wipe::{plan_wipe, WipePolicy};
+use securewipe::wipe::{plan_wipe, SystemCommandRunner, WipePolicy};
 
+/// Print the plan for one device without touching it: `cargo run --example test_planner /dev/sdb`
 fn main() {
-    // Test safe disk
-    let plan = plan_wipe(
-        "/dev/sda",
-        Some(WipePolicy::Purge),
-        false,
-        false,
-        None,
-        None,
-    );
-    println!(
-        "Safe disk plan: {}",
-        serde_json::to_string_pretty(&plan).unwrap()
-    );
-
-    // Test critical disk (blocked)
-    let plan = plan_wipe("/dev/sda", None, true, false, None, None);
-    println!(
-        "Critical disk plan: {}",
-        serde_json::to_string_pretty(&plan).unwrap()
-    );
-
-    // Test with mocked controller output
-    let plan = plan_wipe(
-        "/dev/nvme0n1",
-        Some(WipePolicy::Clear),
-        false,
-        false,
-        Some("Security sanitize HPA DCO supported"),
-        Some("NVM Express sanitize capabilities"),
-    );
-    println!(
-        "NVMe with capabilities: {}",
-        serde_json::to_string_pretty(&plan).unwrap()
-    );
+    let device = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "/dev/sda".to_string());
+    for (policy, is_critical) in [
+        (WipePolicy::Purge, false),
+        (WipePolicy::Clear, false),
+        (WipePolicy::Purge, true),
+    ] {
+        let plan = plan_wipe(
+            &device,
+            Some(policy),
+            is_critical,
+            false,
+            &SystemCommandRunner,
+        );
+        println!("{}", serde_json::to_string_pretty(&plan).unwrap());
+    }
 }
